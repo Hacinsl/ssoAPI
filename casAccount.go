@@ -128,11 +128,12 @@ waitLoop:
 
 // allowedHosts 是登录流程必须放行的主机名，逐字精确匹配，不做任何子域推导：
 var allowedHosts = []string{
-	"sso.ecnu.edu.cn",    // CAS 登录页、POST /login 与带 ticket 的 302
-	"c.dun.163.com",      // 易盾验证码脚本与 check 接口
-	"dun.163.com",        // 易盾主域
-	"cstaticdun.126.net", // 易盾验证码静态资源
-	"localhost",          // 本地回环（调试/驱动），避免误伤
+	"sso.ecnu.edu.cn",      // CAS 登录页、POST /login 与带 ticket 的 302
+	"sso-self.ecnu.edu.cn", // service 为空时 302 落到的 cas-success 页
+	"c.dun.163.com",        // 易盾验证码脚本与 check 接口
+	"dun.163.com",          // 易盾主域
+	"cstaticdun.126.net",   // 易盾验证码静态资源
+	"localhost",            // 本地回环（调试/驱动），避免误伤
 }
 
 // hostResolverRules 把 Chromium 的 DNS 收成白名单：
@@ -154,6 +155,9 @@ func watchLog(page playwright.Page) {
 		logDebug("Playwright: Request Body %s", truncate(body, 512))
 	})
 	page.OnResponse(func(r playwright.Response) {
+		if r.Status() < 400 && r.Request().ResourceType() != "document" {
+			return // 正常加载的静态资源不打正文，降低开销
+		}
 		headers, _ := r.AllHeaders()
 		body, err := r.Body()
 		if err != nil {
@@ -192,7 +196,7 @@ func watchTicket(page playwright.Page) <-chan string {
 }
 
 func watchSourceId(page playwright.Page) chan playwright.Response {
-	respCh := make(chan playwright.Response, 16)
+	respCh := make(chan playwright.Response, 512)
 
 	page.OnResponse(func(r playwright.Response) {
 		select {
