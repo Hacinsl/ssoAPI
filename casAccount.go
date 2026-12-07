@@ -69,8 +69,8 @@ func casWithAccount(opt *CasOptions) (*CasResp, error) {
 	logInfo("Use login URL: %s", loginURL)
 
 	if _, err := page.Goto(loginURL, playwright.PageGotoOptions{
-		WaitUntil: playwright.WaitUntilStateDomcontentloaded,
-		Timeout:   playwright.Float(10000),
+		WaitUntil: playwright.WaitUntilStateLoad,
+		Timeout:   playwright.Float(30000),
 	}); err != nil {
 		logError("Failed to open login page: %s", err)
 		return nil, fmt.Errorf("Failed to open login page: %w", err)
@@ -151,7 +151,7 @@ func watchLog(page playwright.Page) {
 		body, _ := r.PostData()
 		logDebug("Playwright: Request URL %s", r.URL())
 		logDebug("Playwright: Request Headers %v", headers)
-		logDebug("Playwright: Request Body %s", body)
+		logDebug("Playwright: Request Body %s", truncate(body, 512))
 	})
 	page.OnResponse(func(r playwright.Response) {
 		headers, _ := r.AllHeaders()
@@ -162,8 +162,16 @@ func watchLog(page playwright.Page) {
 		}
 		logDebug("Playwright: Response URL %d %s", r.Status(), r.URL())
 		logDebug("Playwright: Response Headers %v", headers)
-		logDebug("Playwright: Response Body %s", body)
+		logDebug("Playwright: Response Body %s", truncate(string(body), 1024))
 	})
+}
+
+// truncate 截断过长内容，避免整页 HTML 淹没日志。
+func truncate(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	return s[:n] + "..."
 }
 
 func watchTicket(page playwright.Page) <-chan string {
@@ -256,13 +264,13 @@ func fillLoginForm(page playwright.Page, opt *CasOptions) error {
 		`input.ant-input[name="username"]`,
 		`form input[name="username"]:not([readonly]):not([disabled])`,
 	}
-	userSel, err := waitAnyVisible(page, userSelectors, 10*time.Second)
+	userSel, err := waitAnyVisible(page, userSelectors, 30*time.Second)
 	if err != nil {
 		logError("Failed to find username input: %s", err)
 		return fmt.Errorf("Failed to find username input: %s", err)
 	}
 	logDebug("Use username selector: %s", userSel)
-	if err := page.Locator(userSel).Fill(opt.Account); err != nil {
+	if err := fillVerified(page, userSel, opt.Account); err != nil {
 		logError("Failed to fill username: %s", err)
 		return fmt.Errorf("Failed to fill username: %s", err)
 	}
@@ -275,13 +283,13 @@ func fillLoginForm(page playwright.Page, opt *CasOptions) error {
 		`input[nz-input][type="password"]`,
 		`input[libnochinese][type="password"]`,
 	}
-	passSel, err := waitAnyVisible(page, passSelectors, 10*time.Second)
+	passSel, err := waitAnyVisible(page, passSelectors, 30*time.Second)
 	if err != nil {
 		logError("Failed to find password input: %s", err)
 		return fmt.Errorf("Failed to find password input: %s", err)
 	}
 	logDebug("Use password selector: %s", passSel)
-	if err := page.Locator(passSel).Fill(opt.Password); err != nil {
+	if err := fillVerified(page, passSel, opt.Password); err != nil {
 		logError("Failed to fill password: %s", err)
 		return fmt.Errorf("Failed to fill password: %s", err)
 	}
@@ -289,22 +297,40 @@ func fillLoginForm(page playwright.Page, opt *CasOptions) error {
 	return nil
 }
 
-// waitAnyVisible 在 deadline 内轮询一组选择器，返回第一个可见元素的选择器。
-func waitAnyVisible(page playwright.Page, selectors []string, timeout time.Duration) (string, error) {
-	deadline := time.Now().Add(timeout)
-	for time.Now().Before(deadline) {
-		for _, sel := range selectors {
-			err := page.Locator(sel).WaitFor(playwright.LocatorWaitForOptions{
-				State:   playwright.WaitForSelectorStateVisible,
-				Timeout: playwright.Float(250),
-			})
-			if err == nil {
-				return sel, nil
-			}
+// fillVerified 填入后回读校验，值被页面覆盖时重试。
+func fillVerified(page playwright.Page, sel, value string) error {
+	var err error
+	for i := 0; i < 3; i++ {
+		if err = page.Locator(sel).Fill(value); err != nil {
+			continue
+		}
+		if got, verr := page.Locator(sel).InputValue(); verr == nil && got == value {
+			return nil
 		}
 	}
-	logDebug("Wait any visible timed out after %s", timeout)
-	return "", fmt.Errorf("Timed out.")
+	if err == nil {
+		err = fmt.Errorf("input value not persisted")
+	}
+	return err
+}
+
+// waitAnyVisible 等待任一选择器可见，返回命中的选择器。
+func waitAnyVisible(page playwright.Page, selectors []string, timeout time.Duration) (string, error) {
+	loc := page.Locator(strings.Join(selectors, ", "))
+	if err := loc.WaitFor(playwright.LocatorWaitForOptions{
+		State:   playwright.WaitForSelectorStateVisible,
+		Timeout: playwright.Float(float64(timeout.Milliseconds())),
+	}); err != nil {
+		logDebug("Wait any visible timed out after %s", timeout)
+		return "", err
+	}
+
+	for _, sel := range selectors {
+		if n, err := page.Locator(sel).Count(); err == nil && n > 0 {
+			return sel, nil
+		}
+	}
+	return selectors[0], nil
 }
 
 func matchTicket(rawURL string) string {
