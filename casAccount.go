@@ -32,7 +32,7 @@ type CasResp struct {
 // 通过 Playwright 启动真实浏览器进行认证，以绕过登录页风控。
 // 使用 CasOption 中的 Account/Password，返回有效 SourceID/Ticket。
 func casWithAccount(opt *CasOptions) (*CasResp, error) {
-	logInfo("Start casWithAccount: Account = %s, Password = %s", opt.Account, opt.Password)
+	logInfo("Start casWithAccount: Account = %s", opt.Account)
 	resp := &CasResp{}
 
 	session, err := newPwSession()
@@ -264,13 +264,12 @@ func fillLoginForm(page playwright.Page, opt *CasOptions) error {
 		`input.ant-input[name="username"]`,
 		`form input[name="username"]:not([readonly]):not([disabled])`,
 	}
-	userSel, err := waitAnyVisible(page, userSelectors, 30*time.Second)
+	user, err := waitAnyVisible(page, userSelectors, 30*time.Second)
 	if err != nil {
 		logError("Failed to find username input: %s", err)
 		return fmt.Errorf("Failed to find username input: %s", err)
 	}
-	logDebug("Use username selector: %s", userSel)
-	if err := fillVerified(page, userSel, opt.Account); err != nil {
+	if err := fillVerified(user, opt.Account); err != nil {
 		logError("Failed to fill username: %s", err)
 		return fmt.Errorf("Failed to fill username: %s", err)
 	}
@@ -283,13 +282,12 @@ func fillLoginForm(page playwright.Page, opt *CasOptions) error {
 		`input[nz-input][type="password"]`,
 		`input[libnochinese][type="password"]`,
 	}
-	passSel, err := waitAnyVisible(page, passSelectors, 30*time.Second)
+	pass, err := waitAnyVisible(page, passSelectors, 30*time.Second)
 	if err != nil {
 		logError("Failed to find password input: %s", err)
 		return fmt.Errorf("Failed to find password input: %s", err)
 	}
-	logDebug("Use password selector: %s", passSel)
-	if err := fillVerified(page, passSel, opt.Password); err != nil {
+	if err := fillVerified(pass, opt.Password); err != nil {
 		logError("Failed to fill password: %s", err)
 		return fmt.Errorf("Failed to fill password: %s", err)
 	}
@@ -298,13 +296,13 @@ func fillLoginForm(page playwright.Page, opt *CasOptions) error {
 }
 
 // fillVerified 填入后回读校验，值被页面覆盖时重试。
-func fillVerified(page playwright.Page, sel, value string) error {
+func fillVerified(loc playwright.Locator, value string) error {
 	var err error
 	for i := 0; i < 3; i++ {
-		if err = page.Locator(sel).Fill(value); err != nil {
+		if err = loc.Fill(value); err != nil {
 			continue
 		}
-		if got, verr := page.Locator(sel).InputValue(); verr == nil && got == value {
+		if got, verr := loc.InputValue(); verr == nil && got == value {
 			return nil
 		}
 	}
@@ -314,23 +312,38 @@ func fillVerified(page playwright.Page, sel, value string) error {
 	return err
 }
 
-// waitAnyVisible 等待任一选择器可见，返回命中的选择器。
-func waitAnyVisible(page playwright.Page, selectors []string, timeout time.Duration) (string, error) {
-	loc := page.Locator(strings.Join(selectors, ", "))
-	if err := loc.WaitFor(playwright.LocatorWaitForOptions{
-		State:   playwright.WaitForSelectorStateVisible,
-		Timeout: playwright.Float(float64(timeout.Milliseconds())),
-	}); err != nil {
-		logDebug("Wait any visible timed out after %s", timeout)
+// waitAnyVisible 等待任一选择器可见，返回该元素的定位器。
+func waitAnyVisible(page playwright.Page, selectors []string, timeout time.Duration) (playwright.Locator, error) {
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		sel, err := visibleSelector(page, selectors)
+		if err == nil && sel != "" {
+			logDebug("Use selector: %s", sel)
+			return page.Locator(sel).First(), nil
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	logDebug("Wait any visible timed out after %s", timeout)
+	return nil, fmt.Errorf("Timed out.")
+}
+
+// visibleSelector 在页面内挑出第一个可见的匹配选择器，避开 strict 模式歧义。
+func visibleSelector(page playwright.Page, selectors []string) (string, error) {
+	const js = `(sels) => {
+		for (const s of sels) {
+			const el = document.querySelector(s);
+			if (!el) continue;
+			const rect = el.getBoundingClientRect();
+			if (rect.width > 0 && rect.height > 0 && getComputedStyle(el).visibility !== 'hidden') return s;
+		}
+		return '';
+	}`
+	res, err := page.Evaluate(js, selectors)
+	if err != nil {
 		return "", err
 	}
-
-	for _, sel := range selectors {
-		if n, err := page.Locator(sel).Count(); err == nil && n > 0 {
-			return sel, nil
-		}
-	}
-	return selectors[0], nil
+	sel, _ := res.(string)
+	return sel, nil
 }
 
 func matchTicket(rawURL string) string {
