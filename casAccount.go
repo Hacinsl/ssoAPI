@@ -87,8 +87,8 @@ func casWithAccount(opt *CasOptions) (*CasResp, error) {
 
 	logInfo("Start submiting login.")
 	if err := submitLogin(page); err != nil {
-		logError("Failed to submit login: %s", err)
-		return nil, fmt.Errorf("Failed to submit login: %w", err)
+		// 点击可能已生效但调用因导航报错，后续以 ticket/cookie 是否到手为准。
+		logWarn("Failed to submit login, keep waiting: %s", err)
 	}
 
 	timeout := 15 * time.Second
@@ -246,6 +246,10 @@ func submitLogin(page playwright.Page) error {
 
 	var lastErr error
 	for _, sel := range submitSelectors {
+		if !strings.HasPrefix(page.URL(), "https://sso.ecnu.edu.cn/login") {
+			logDebug("Left login page, assume submitted.")
+			return nil
+		}
 		if err := page.Locator(sel).Click(playwright.LocatorClickOptions{Timeout: playwright.Float(1500)}); err != nil {
 			logDebug("Submit selector failed: %s", sel)
 			lastErr = err
