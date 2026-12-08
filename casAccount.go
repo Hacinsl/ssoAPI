@@ -87,7 +87,7 @@ func casWithAccount(opt *CasOptions) (*CasResp, error) {
 
 	logInfo("Start submiting login.")
 	if err := submitLogin(page); err != nil {
-		// 点击可能已生效但调用因导航报错，后续以 ticket/cookie 是否到手为准。
+		// 点击可能已生效但调用因导航报错，此处不终止流程，后续以 ticket/cookie 是否到手为准。
 		logWarn("Failed to submit login, keep waiting: %s", err)
 	}
 
@@ -146,6 +146,7 @@ func hostResolverRules() string {
 	return "--host-resolver-rules=" + strings.Join(rules, ", ")
 }
 
+// 在 Playwright 流程中打印页面日志
 func watchLog(page playwright.Page) {
 	page.OnRequest(func(r playwright.Request) {
 		headers, _ := r.AllHeaders()
@@ -189,7 +190,7 @@ func watchTicket(page playwright.Page) <-chan string {
 		case ticketCh <- ticket:
 			logDebug("Playwright: Ticket channel send msg.")
 		default: // 已经收到过 ticket，丢弃
-			logDebug("Playwright: Ticket channel full, drop msg.")
+			logDebug("Playwright: Ticket already received, drop msg.")
 		}
 	})
 	return ticketCh
