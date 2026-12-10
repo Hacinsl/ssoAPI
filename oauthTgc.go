@@ -65,7 +65,7 @@ func oauthWithTgc(opt *OauthOptions) (*OauthResp, error) {
 		"&state=" + url.QueryEscape(OauthResp.State) +
 		"&redirect_uri=" + url.QueryEscape(opt.RedirectUri)
 	logDebug("Register authorize request: %s", authzURL)
-	if _, err := httputils.GetLoaction(authzURL, nil,
+	if _, err := httputils.GetLocation(authzURL, nil,
 		&map[string]string{
 			"SOURCEID_TGC": opt.SourceId,
 			"SESSION":      OauthResp.Session,
@@ -76,7 +76,7 @@ func oauthWithTgc(opt *OauthOptions) (*OauthResp, error) {
 
 	// casLocation 是上一步 /login 的 302 目标（callbackAuthorize?…&ticket=ST-…），
 	// 从这里继续跳回 callbackAuthorize → authorize → sso-self，最后拿到 code。
-	u, err := httputils.GetLoaction(casResp.Location.String(), nil,
+	u, err := httputils.GetLocation(casResp.Location.String(), nil,
 		&map[string]string{
 			"SOURCEID_TGC": opt.SourceId,
 			"SESSION":      OauthResp.Session,
@@ -93,7 +93,7 @@ func oauthWithTgc(opt *OauthOptions) (*OauthResp, error) {
 	}
 
 	logDebug("Follow oauth location: %s", u.String())
-	u, err = httputils.GetLoaction(u.String(), nil,
+	u, err = httputils.GetLocation(u.String(), nil,
 		&map[string]string{
 			"SOURCEID_TGC": opt.SourceId,
 			"SESSION":      OauthResp.Session,
